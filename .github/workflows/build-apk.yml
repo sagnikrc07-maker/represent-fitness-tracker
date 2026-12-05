@@ -1,0 +1,69 @@
+name: Build Pace Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Deployed Pace Vercel URL"
+        required: false
+        default: "https://pace-fitness-tracker-zeta.vercel.app"
+  push:
+    branches: ["main"]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      - name: Generate ephemeral release signing keystore
+        run: |
+          mkdir -p /tmp/keystore
+          keytool -genkeypair -v \
+            -keystore /tmp/keystore/pace-release.jks \
+            -alias pacekey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass pacebuild2026 -keypass pacebuild2026 \
+            -dname "CN=Pace App, O=Pace, C=IN"
+
+      - name: Build signed Release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: /tmp/keystore/pace-release.jks
+          ANDROID_KEYSTORE_PASS: pacebuild2026
+          ANDROID_KEY_ALIAS: pacekey
+          ANDROID_KEY_PASS: pacebuild2026
+        run: |
+          APP_URL="${{ inputs.app_url }}"
+          if [ -z "$APP_URL" ]; then
+            gradle assembleRelease --no-daemon
+          else
+            gradle assembleRelease -PPACE_APP_URL="$APP_URL" --no-daemon
+          fi
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk ../dist/pace-app.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pace-android-apk
+          path: dist/pace-app.apk
+          retention-days: 30

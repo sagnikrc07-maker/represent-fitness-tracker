@@ -1,0 +1,12 @@
+{
+  "name": "pace-tracker-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pace — Fitness, AI Nutrition & Habits Tracker with Firebase Auth and Cloud Firestore",
+  "dependencies": {
+    "firebase": "^13.4.0"
+  },
+  "scripts": {
+    "start": "py server.py"
+  }
+}

@@ -1,0 +1,31 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Local SQLite database & runtime caches
+data/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.py[cod]
+.vercel/
+node_modules/
+public/
+dist/
+*.log
+
+# Android build artifacts & local keystores
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/**/*.apk
+android/**/*.aab
+android/**/*.jks
+android/**/*.keystore
+
+# OS artifacts
+.DS_Store
+Thumbs.db

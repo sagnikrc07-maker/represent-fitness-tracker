@@ -1,0 +1,23 @@
+{
+  "name": "Pace — Fitness, Nutrition & Habits",
+  "short_name": "Pace",
+  "description": "Track workouts, AI food macros, hydration, and daily habits in your private space.",
+  "start_url": "/#/today",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090909",
+  "theme_color": "#090909",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/assets/workouts/focus_gym.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

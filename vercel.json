@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 -c \"import shutil, pathlib; p = pathlib.Path('public'); shutil.rmtree(p, ignore_errors=True); shutil.copytree('static', p)\"",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index.py" },
+    { "source": "/favicon.ico", "destination": "/api/index.py" },
+    { "source": "/((?!api/|assets/|styles/|js/|manifest\\.json|sw\\.js).*)", "destination": "/index.html" }
+  ]
+}
