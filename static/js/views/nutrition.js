@@ -17,6 +17,7 @@ import {
   getWeekDays,
   icon,
   renderAvatarHtml,
+  safeMediaUrl,
 } from '../utils.js';
 
 function buildImmediateCoachNotes(totals, targets, objective, streakDays) {
@@ -301,8 +302,8 @@ export function renderNutritionView() {
                   (meal) => `
               <button type="button" data-open-meal-breakdown="${escapeHtml(meal.id)}" class="meal-activity-card">
                 ${
-                  meal.image
-                    ? `<img src="${escapeHtml(meal.image)}" alt="${escapeHtml(meal.title)}" class="meal-activity-thumb">`
+                  safeMediaUrl(meal.image)
+                    ? `<img src="${escapeHtml(safeMediaUrl(meal.image))}" alt="${escapeHtml(meal.title)}" class="meal-activity-thumb">`
                     : `<div class="meal-activity-thumb">${escapeHtml(meal.emoji || '🍽️')}</div>`
                 }
                 <div class="flex flex-col gap-xs min-w-0 flex-1">

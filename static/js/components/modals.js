@@ -12,6 +12,7 @@ import {
   isSetPR,
   renderAvatarHtml,
   resizeImageFileToDataUrl,
+  safeMediaUrl,
 } from '../utils.js';
 import { showToast } from './toast.js';
 import { googleLogoSvg } from '../views/auth.js';
@@ -188,7 +189,7 @@ export function openMealDetailModal(meal) {
   openModal(
     meal.title,
     `
-      ${meal.image ? `<img src="${escapeHtml(meal.image)}" alt="${escapeHtml(meal.title)}" style="width:100%;height:170px;object-fit:cover;border-radius:14px;border:1px solid var(--soft-border);">` : ''}
+      ${safeMediaUrl(meal.image) ? `<img src="${escapeHtml(safeMediaUrl(meal.image))}" alt="${escapeHtml(meal.title)}" style="width:100%;height:170px;object-fit:cover;border-radius:14px;border:1px solid var(--soft-border);">` : ''}
       <div class="flex flex-col gap-xs">
         <span class="t-caption text-muted">${escapeHtml(meal.time)} · ${escapeHtml(meal.category)}</span>
         <div class="grid-4" style="margin-top:6px;">
@@ -1150,8 +1151,8 @@ export function openSavedMealsModal() {
             (m) => `
                 <div class="card flex items-center justify-between gap-md" style="padding:12px;">
                   <div class="flex items-center gap-md min-w-0 flex-1">
-                    ${m.image
-                ? `<img src="${escapeHtml(m.image)}" alt="${escapeHtml(m.title)}" style="width:48px;height:48px;border-radius:12px;object-fit:cover;flex-shrink:0;">`
+                    ${safeMediaUrl(m.image)
+                ? `<img src="${escapeHtml(safeMediaUrl(m.image))}" alt="${escapeHtml(m.title)}" style="width:48px;height:48px;border-radius:12px;object-fit:cover;flex-shrink:0;">`
                 : `<div class="ingredient-avatar" style="width:48px;height:48px;border-radius:12px;">${escapeHtml(m.emoji || '🥗')}</div>`
               }
                     <div class="flex flex-col min-w-0">

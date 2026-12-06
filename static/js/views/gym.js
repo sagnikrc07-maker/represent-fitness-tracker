@@ -18,6 +18,7 @@ import {
   formatRestClock,
   icon,
   isSetPR,
+  safeMediaUrl,
 } from '../utils.js';
 
 function renderActiveWorkoutView() {
@@ -204,7 +205,7 @@ function renderGymHubView() {
       <!-- Featured / Scheduled Split -->
       <section aria-label="Today's split">
         <article class="hero-card">
-          <img src="${escapeHtml(primary?.image || '/assets/workouts/bench_hero.png')}" alt="${escapeHtml(primary?.title || 'Workout')}">
+          <img src="${escapeHtml(safeMediaUrl(primary?.image) || '/assets/workouts/bench_hero.png')}" alt="${escapeHtml(primary?.title || 'Workout')}">
           <div class="hero-scrim" aria-hidden="true"></div>
           <div class="relative flex items-center justify-between" style="z-index:2;">
             <span class="pill-overlay t-label-sm">Scheduled today · ${primary?.estimatedMinutes || 55} min</span>

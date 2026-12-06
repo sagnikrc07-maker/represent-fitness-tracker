@@ -13,7 +13,7 @@ android {
         versionCode 1
         versionName "1.0.0"
 
-        def appUrl = project.findProperty("REPRESENT_APP_URL") ?: project.findProperty("PACE_APP_URL") ?: System.getenv("REPRESENT_APP_URL") ?: System.getenv("PACE_APP_URL") ?: "https://pace-fitness-tracker-zeta.vercel.app"
+        def appUrl = project.findProperty("REPRESENT_APP_URL") ?: project.findProperty("PACE_APP_URL") ?: System.getenv("REPRESENT_APP_URL") ?: System.getenv("PACE_APP_URL") ?: "https://represent-fitness-tracker.vercel.app"
         buildConfigField "String", "REPRESENT_APP_URL", "\"${appUrl}\""
     }
 

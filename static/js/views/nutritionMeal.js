@@ -4,7 +4,7 @@ import { openAddIngredientModal } from '../components/modals.js';
 import { showToast } from '../components/toast.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
-import { escapeHtml, formatNumber, icon, recomputeMealFromIngredients } from '../utils.js';
+import { escapeHtml, formatNumber, icon, recomputeMealFromIngredients, safeMediaUrl } from '../utils.js';
 
 const CATEGORIES = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 const MULTIPLIERS = [0.5, 1, 1.5, 2];
@@ -95,8 +95,8 @@ export function renderNutritionMealView() {
 
           <div class="petal-center-wrap">
             ${
-              draft.image
-                ? `<img src="${escapeHtml(draft.image)}" alt="${escapeHtml(draft.mealName || 'Meal')}">`
+              safeMediaUrl(draft.image)
+                ? `<img src="${escapeHtml(safeMediaUrl(draft.image))}" alt="${escapeHtml(draft.mealName || 'Meal')}">`
                 : `<span>${escapeHtml(draft.emoji || '🥗')}</span>`
             }
           </div>

@@ -15,6 +15,7 @@ import {
   getDayKeys,
   icon,
   renderAvatarHtml,
+  safeMediaUrl,
 } from '../utils.js';
 
 export function renderTodayView() {
@@ -99,7 +100,7 @@ export function renderTodayView() {
       <!-- Hero Workout Card -->
       <section aria-label="Scheduled workout">
         <article class="hero-card">
-          <img src="${escapeHtml(scheduledTpl?.image || '/assets/workouts/bench_hero.png')}" alt="Gym bench and barbell">
+          <img src="${escapeHtml(safeMediaUrl(scheduledTpl?.image) || '/assets/workouts/bench_hero.png')}" alt="Gym bench and barbell">
           <div class="hero-scrim" aria-hidden="true"></div>
 
           <div class="relative flex items-center justify-between" style="z-index:2;">

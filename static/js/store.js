@@ -162,7 +162,7 @@ class RepresentStore {
     }
 
     if (savedLocal?.uid && savedLocal?.displayName) {
-      await this.enterLocalProfile(savedLocal.displayName, false, savedLocal.uid);
+      await this.enterLocalProfile(savedLocal.displayName, false, savedLocal.uid, savedLocal.localSecret || '');
       return;
     }
 
@@ -175,28 +175,62 @@ class RepresentStore {
     this.notify('auth');
   }
 
-  async enterLocalProfile(rawName, persistFlag = true, forcedUid = '') {
+  _getDeviceTag() {
+    const tagKey = 'represent_device_tag';
+    try {
+      let tag = localStorage.getItem(tagKey);
+      if (!tag) {
+        const bytes = new Uint8Array(4);
+        crypto.getRandomValues(bytes);
+        tag = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem(tagKey, tag);
+      }
+      return tag;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  _getOrCreateLocalSecret(uid) {
+    const storageKey = `represent_local_secret_${uid}`;
+    try {
+      const existing = localStorage.getItem(storageKey);
+      if (existing) return existing;
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const sec = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(storageKey, sec);
+      return sec;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async enterLocalProfile(rawName, persistFlag = true, forcedUid = '', forcedSecret = '') {
     const cleanName = String(rawName || '').trim();
     const slug = cleanName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 32);
-    const uid = forcedUid || (slug ? `local_${slug}` : '');
+    const deviceTag = this._getDeviceTag();
+    const uid = forcedUid || (slug ? `local_${slug}${deviceTag ? '_' + deviceTag : ''}` : '');
     if (!uid) {
       throw new Error('Please enter a valid profile name (letters or numbers).');
     }
 
+    const localSecret = forcedSecret || this._getOrCreateLocalSecret(uid);
     this.authUser = {
       uid,
       email: '',
       displayName: cleanName || 'Athlete',
       photoURL: '',
       isGuest: true,
+      localSecret,
     };
     if (persistFlag) {
       try {
-        sessionStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify({ uid, displayName: this.authUser.displayName }));
+        sessionStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify({ uid, displayName: this.authUser.displayName, localSecret }));
       } catch (_) { }
     }
 
@@ -214,6 +248,7 @@ class RepresentStore {
       email: '',
       displayName: this.authUser.displayName,
       photoURL: '',
+      localSecret,
       remoteState: mirrorState && mirrorState.uid === uid ? mirrorState : null,
       remoteUpdatedAtMs: mirrorState ? Date.now() : 0,
     });

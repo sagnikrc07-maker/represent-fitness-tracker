@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
+import random
 import re
 import shutil
 import socket
@@ -32,8 +35,72 @@ IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 STATIC_DIR = (BASE_DIR / "static") if (BASE_DIR / "static").is_dir() else (BASE_DIR / "public")
 DATA_DIR = Path("/tmp") if IS_VERCEL else (BASE_DIR / "data")
 DB_PATH = Path("/tmp/represent.db") if IS_VERCEL else (DATA_DIR / "represent.db")
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON cap per request
+
 DB_LOCK = threading.Lock()
+_THREAD_LOCAL = threading.local()
+_USER_LOCKS_GUARD = threading.Lock()
+_USER_LOCKS: dict[str, threading.RLock] = {}
+_TOKEN_CACHE_GUARD = threading.Lock()
+_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
+_GENERAL_CACHE: dict | None = None
+_GENERAL_JSON_BYTES: bytes | None = None
 _DB_READY = False
+
+
+class AuthError(Exception):
+    """Raised when UID ownership or token verification fails."""
+
+
+class PayloadTooLargeError(Exception):
+    """Raised when request body exceeds MAX_BODY_BYTES."""
+
+
+def _get_user_lock(uid: str) -> threading.RLock:
+    with _USER_LOCKS_GUARD:
+        lock = _USER_LOCKS.get(uid)
+        if lock is None:
+            if len(_USER_LOCKS) > 2048:
+                _USER_LOCKS.clear()
+            lock = threading.RLock()
+            _USER_LOCKS[uid] = lock
+        return lock
+
+
+def _get_conn() -> sqlite3.Connection:
+    conn = getattr(_THREAD_LOCAL, "conn", None)
+    db_key = str(DB_PATH)
+    if conn is not None and getattr(_THREAD_LOCAL, "db_path", None) == db_key:
+        return conn
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    conn = sqlite3.connect(DB_PATH, timeout=15.0, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout=10000")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+    except sqlite3.DatabaseError:
+        pass
+    _THREAD_LOCAL.conn = conn
+    _THREAD_LOCAL.db_path = db_key
+    return conn
+
+
+def _run_db(fn):
+    """Execute a SQLite operation with bounded retry on transient lock contention."""
+    for attempt in range(4):
+        try:
+            return fn(_get_conn())
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if ("locked" in msg or "busy" in msg) and attempt < 3:
+                time.sleep(0.015 * (attempt + 1) + random.uniform(0.0, 0.015))
+                continue
+            raise
 
 
 def _ensure_db_ready() -> None:
@@ -41,6 +108,121 @@ def _ensure_db_ready() -> None:
     if not _DB_READY or not DB_PATH.exists():
         ensure_db()
         _DB_READY = True
+
+
+def _is_safe_media_url(raw_val: str | None) -> str:
+    val = str(raw_val or "").strip()
+    if not val or len(val) > 500_000:
+        return ""
+    if val.startswith("/assets/"):
+        return val
+    if re.match(r"^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$", val, re.IGNORECASE):
+        return val
+    try:
+        parsed = urllib.parse.urlparse(val)
+        if parsed.scheme == "https" and parsed.netloc:
+            return val
+        if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+            return val
+    except Exception:
+        return ""
+    return ""
+
+
+def _clamp_int(val, lo: int, hi: int, default: int = 0) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_float(val, lo: float, hi: float, default: float = 0.0) -> float:
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _hash_secret(secret: str) -> str:
+    clean = (secret or "").strip()
+    if not clean:
+        return ""
+    return hashlib.sha256(clean.encode("utf-8")).hexdigest()
+
+
+def _verify_firebase_token(id_token: str) -> str:
+    """Verify Firebase Auth JWT via Identity Toolkit lookup, with 5-minute SHA-256 cache."""
+    token = (id_token or "").strip()
+    if not token or len(token) > 4096:
+        return ""
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _TOKEN_CACHE_GUARD:
+        cached = _TOKEN_CACHE.get(digest)
+        if cached and cached[1] > now:
+            return cached[0]
+
+    api_key = (get_firebase_web_config().get("config") or {}).get("apiKey") or ""
+    if not api_key:
+        return ""
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:lookup?key={urllib.parse.quote(api_key)}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"idToken": token}).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        users = data.get("users") or []
+        verified_uid = sanitize_uid(users[0].get("localId")) if users else ""
+    except Exception:
+        verified_uid = ""
+
+    if verified_uid:
+        with _TOKEN_CACHE_GUARD:
+            if len(_TOKEN_CACHE) >= 512:
+                _TOKEN_CACHE.clear()
+            _TOKEN_CACHE[digest] = (verified_uid, now + 300.0)
+    return verified_uid
+
+
+def _check_uid_ownership(conn: sqlite3.Connection, uid: str, user_info: dict | None) -> tuple[bool, bool, str]:
+    """Validate Firebase ID token and/or per-device local secret against UID ownership."""
+    info = user_info or {}
+    id_token = (info.get("idToken") or "").strip()
+    local_secret = (info.get("localSecret") or "").strip()
+    token_verified = False
+
+    if id_token:
+        verified_uid = _verify_firebase_token(id_token)
+        if not verified_uid or verified_uid != uid:
+            return False, False, "Invalid or mismatched authentication token."
+        token_verified = True
+
+    row = conn.execute(
+        "SELECT auth_verified, local_secret_hash FROM user_states WHERE uid = ?",
+        (uid,),
+    ).fetchone()
+    if row:
+        is_bound_firebase = bool(row[0])
+        stored_secret_hash = str(row[1] or "")
+        if is_bound_firebase and not token_verified:
+            return False, False, "Valid Firebase session token required for this account."
+        if stored_secret_hash:
+            caller_hash = _hash_secret(local_secret)
+            if not caller_hash or not hmac.compare_digest(caller_hash, stored_secret_hash):
+                return False, token_verified, "Missing or invalid local device profile secret."
+
+    if IS_VERCEL and get_firebase_web_config().get("configured"):
+        if uid.startswith("local_"):
+            if not local_secret:
+                return False, token_verified, "Device profile secret required."
+        elif not token_verified:
+            return False, False, "Verified Firebase token required in cloud deployment."
+
+    return True, token_verified, ""
 
 
 def sanitize_uid(raw_uid: str | None) -> str:
@@ -70,12 +252,15 @@ def make_id(prefix: str) -> str:
 
 def ensure_db() -> None:
     """Create strict 3-table schema: general_data, user_states, user_directory."""
+    global _GENERAL_CACHE, _GENERAL_JSON_BYTES
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     legacy_db = DATA_DIR / "pace.db"
     if not DB_PATH.exists() and legacy_db.exists():
         shutil.copy2(legacy_db, DB_PATH)
     general = get_general_data()
-    with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
+
+    with DB_LOCK:
+        conn = _get_conn()
         conn.execute("DROP TABLE IF EXISTS app_state")
         conn.execute(
             """
@@ -93,7 +278,9 @@ def ensure_db() -> None:
                 name TEXT NOT NULL DEFAULT '',
                 email TEXT NOT NULL DEFAULT '',
                 payload TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                auth_verified INTEGER NOT NULL DEFAULT 0,
+                local_secret_hash TEXT NOT NULL DEFAULT ''
             )
             """
         )
@@ -112,11 +299,18 @@ def ensure_db() -> None:
             )
             """
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_directory_privacy_updated ON user_directory(privacy, updated_at DESC)"
+        )
 
-        # Ensure name column exists if upgrading an existing user_states table
+        # Ensure upgrade columns exist on existing user_states tables
         cols = {row[1] for row in conn.execute("PRAGMA table_info(user_states)").fetchall()}
         if "name" not in cols:
             conn.execute("ALTER TABLE user_states ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+        if "auth_verified" not in cols:
+            conn.execute("ALTER TABLE user_states ADD COLUMN auth_verified INTEGER NOT NULL DEFAULT 0")
+        if "local_secret_hash" not in cols:
+            conn.execute("ALTER TABLE user_states ADD COLUMN local_secret_hash TEXT NOT NULL DEFAULT ''")
 
         conn.execute(
             """
@@ -127,15 +321,28 @@ def ensure_db() -> None:
             ("catalog", json.dumps(general), now_iso()),
         )
         conn.commit()
+        _GENERAL_CACHE = general
+        _GENERAL_JSON_BYTES = json.dumps({"general": general}).encode("utf-8")
 
 
 def load_general_data() -> dict:
+    global _GENERAL_CACHE, _GENERAL_JSON_BYTES
     _ensure_db_ready()
-    with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-        row = conn.execute("SELECT payload FROM general_data WHERE key = 'catalog'").fetchone()
-        if row:
-            return json.loads(row[0])
+    if _GENERAL_CACHE is not None:
+        return copy.deepcopy(_GENERAL_CACHE)
+    row = _run_db(lambda conn: conn.execute("SELECT payload FROM general_data WHERE key = 'catalog'").fetchone())
+    if row:
+        _GENERAL_CACHE = json.loads(row[0])
+        _GENERAL_JSON_BYTES = json.dumps({"general": _GENERAL_CACHE}).encode("utf-8")
+        return copy.deepcopy(_GENERAL_CACHE)
     return get_general_data()
+
+
+def load_general_bytes() -> bytes:
+    global _GENERAL_JSON_BYTES
+    if _GENERAL_JSON_BYTES is None:
+        load_general_data()
+    return _GENERAL_JSON_BYTES or json.dumps({"general": get_general_data()}).encode("utf-8")
 
 
 def _py_to_fs(val):
@@ -227,6 +434,8 @@ def _fs_save_user(uid: str, id_token: str, user_state: dict) -> None:
 
 def strip_general_from_user_state(state: dict, uid: str, user_info: dict | None = None) -> dict:
     """Return a clean copy containing only this user's own data (zero shared catalog copies)."""
+    if not isinstance(state, dict):
+        state = {}
     clean = copy.deepcopy(state)
     clean.pop("general", None)
     clean.pop("discoverPeople", None)
@@ -236,36 +445,59 @@ def strip_general_from_user_state(state: dict, uid: str, user_info: dict | None 
     profile = clean.setdefault("profile", {})
     profile["uid"] = uid
     if info.get("email") and not profile.get("email"):
-        profile["email"] = str(info["email"]).strip()
+        profile["email"] = str(info["email"]).strip()[:120]
     if info.get("displayName") and profile.get("name", "Athlete") in ("", "Athlete"):
-        profile["name"] = str(info["displayName"]).strip()
+        profile["name"] = str(info["displayName"]).strip()[:60]
     if info.get("photoURL") and not profile.get("avatar"):
-        profile["avatar"] = str(info["photoURL"]).strip()
+        profile["avatar"] = _is_safe_media_url(info["photoURL"])
 
-    profile.setdefault("handle", "@athlete")
+    profile["name"] = str(profile.get("name") or "Athlete").strip()[:60]
+    profile["handle"] = str(profile.get("handle") or "@athlete").strip()[:32]
+    profile["avatar"] = _is_safe_media_url(profile.get("avatar"))
     profile.setdefault("status", "Available")
     profile.setdefault("focuses", ["gym", "nutrition", "habits"])
-    profile.setdefault("privacy", "friends")
+    if profile.get("privacy") not in ("friends", "everyone", "just_me"):
+        profile["privacy"] = "friends"
     profile.setdefault("goalObjective", "Maintain")
-    profile.setdefault(
+    targets = profile.setdefault(
         "targets",
         {"kcal": 2200, "protein": 160, "carbs": 210, "fats": 65, "waterLiters": 3.0},
     )
+    if isinstance(targets, dict):
+        targets["kcal"] = _clamp_int(targets.get("kcal", 2200), 600, 10000, 2200)
+        targets["protein"] = _clamp_int(targets.get("protein", 160), 10, 600, 160)
+        targets["carbs"] = _clamp_int(targets.get("carbs", 210), 0, 1200, 210)
+        targets["fats"] = _clamp_int(targets.get("fats", 65), 0, 400, 65)
+        targets["waterLiters"] = round(_clamp_float(targets.get("waterLiters", 3.0), 0.5, 10.0, 3.0), 2)
     profile.setdefault("stats", {"streakDays": 0, "workoutsTotal": 0})
 
     nutrition = clean.setdefault("nutrition", {})
     nutrition.pop("quickAdds", None)
     today_str = date.today().isoformat()
     nutrition.setdefault("selectedDate", today_str)
-    nutrition.setdefault("savedMeals", [])
+    saved_meals = nutrition.setdefault("savedMeals", [])
+    for sm in saved_meals:
+        if isinstance(sm, dict):
+            sm["image"] = _is_safe_media_url(sm.get("image")) or None
     days = nutrition.setdefault("days", {})
     if today_str not in days:
         days[today_str] = {"waterLiters": 0.0, "meals": []}
+    for day_data in days.values():
+        if isinstance(day_data, dict):
+            for meal in day_data.get("meals") or []:
+                if isinstance(meal, dict):
+                    meal["image"] = _is_safe_media_url(meal.get("image")) or None
 
     workouts = clean.setdefault("workouts", {})
     # Persist ONLY custom user templates (never duplicate read-only general templates)
     raw_templates = workouts.get("templates") or []
-    workouts["templates"] = [copy.deepcopy(t) for t in raw_templates if not t.get("isGeneral")]
+    clean_templates = []
+    for t in raw_templates:
+        if isinstance(t, dict) and not t.get("isGeneral"):
+            tc = copy.deepcopy(t)
+            tc["image"] = _is_safe_media_url(tc.get("image")) or "/assets/workouts/focus_gym.png"
+            clean_templates.append(tc)
+    workouts["templates"] = clean_templates
     workouts.setdefault("history", [])
     workouts.setdefault("exerciseHistory", {})
     workouts.setdefault("scheduledTemplateId", "tpl-push")
@@ -284,7 +516,11 @@ def strip_general_from_user_state(state: dict, uid: str, user_info: dict | None 
     trackers.setdefault("custom", [])
 
     clean.setdefault("friends", [])
-    clean.setdefault("feed", [])
+    feed = clean.setdefault("feed", [])
+    for post in feed:
+        if isinstance(post, dict):
+            post["image"] = _is_safe_media_url(post.get("image")) or None
+            post["authorAvatar"] = _is_safe_media_url(post.get("authorAvatar"))
     return clean
 
 
@@ -420,15 +656,22 @@ def _build_friend_snapshot(other_state: dict, is_friend: bool = False) -> dict:
 
 
 def _refresh_connected_friends(conn: sqlite3.Connection, friends: list[dict]) -> None:
-    """Refresh live data on connected real-user friends (respecting privacy)."""
+    """Batch-refresh live data on connected real-user friends in 1 SQLite query (respecting privacy)."""
+    fids = [f.get("id") for f in (friends or []) if f.get("id")]
+    if not fids:
+        return
+    placeholders = ",".join("?" for _ in fids)
+    rows = conn.execute(
+        f"SELECT uid, payload FROM user_states WHERE uid IN ({placeholders})",
+        fids,
+    ).fetchall()
+    by_uid = {row_uid: payload_json for row_uid, payload_json in rows if payload_json}
     for idx, f in enumerate(friends or []):
         fid = f.get("id")
-        if not fid:
+        raw = by_uid.get(fid)
+        if not raw:
             continue
-        row = conn.execute("SELECT payload FROM user_states WHERE uid = ?", (fid,)).fetchone()
-        if not row:
-            continue
-        other = json.loads(row[0])
+        other = json.loads(raw)
         if other.get("profile", {}).get("privacy") == "just_me":
             continue
         snap = _build_friend_snapshot(other, is_friend=bool(f.get("isFriend", True)))
@@ -461,131 +704,144 @@ def _fetch_directory_for_user(conn: sqlite3.Connection, uid: str, current_friend
     return result
 
 
-def load_user_state(uid: str, user_info: dict | None = None, create_if_missing: bool = True) -> dict:
-    """Load merged state (general catalog + strict user state) for the specific UID."""
-    _ensure_db_ready()
-    clean_uid = sanitize_uid(uid)
-    if not clean_uid:
-        raise ValueError("Missing valid uid")
-    general = load_general_data()
-    id_token = (user_info or {}).get("idToken", "")
+def _upsert_user_row(
+    conn: sqlite3.Connection,
+    uid: str,
+    user_state: dict,
+    *,
+    token_verified: bool = False,
+    local_secret: str = "",
+) -> None:
+    name = (user_state.get("profile", {}).get("name") or "").strip()
+    email = (user_state.get("profile", {}).get("email") or "").strip()
+    secret_hash = _hash_secret(local_secret) if uid.startswith("local_") else ""
+    conn.execute(
+        """
+        INSERT INTO user_states (uid, name, email, payload, updated_at, auth_verified, local_secret_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(uid) DO UPDATE SET
+            name = excluded.name,
+            email = excluded.email,
+            payload = excluded.payload,
+            updated_at = excluded.updated_at,
+            auth_verified = MAX(user_states.auth_verified, excluded.auth_verified),
+            local_secret_hash = CASE
+                WHEN user_states.local_secret_hash != '' THEN user_states.local_secret_hash
+                ELSE excluded.local_secret_hash
+            END
+        """,
+        (uid, name, email, json.dumps(user_state), now_iso(), 1 if token_verified else 0, secret_hash),
+    )
+    _sync_directory_entry(conn, uid, user_state)
 
-    with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-        row = conn.execute("SELECT payload FROM user_states WHERE uid = ?", (clean_uid,)).fetchone()
-        if not row:
-            fs_state = _fs_load_user(clean_uid, id_token) if IS_VERCEL else None
-            info = dict(user_info or {})
-            info["uid"] = clean_uid
-            raw_seed = fs_state if isinstance(fs_state, dict) else get_clean_user_state(info)
-            user_state = strip_general_from_user_state(raw_seed, clean_uid, info)
-            if create_if_missing:
-                conn.execute(
-                    "INSERT INTO user_states (uid, name, email, payload, updated_at) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        clean_uid,
-                        user_state["profile"].get("name", ""),
-                        user_state["profile"].get("email", ""),
-                        json.dumps(user_state),
-                        now_iso(),
-                    ),
-                )
-                _sync_directory_entry(conn, clean_uid, user_state)
-                conn.commit()
-        else:
-            user_state = strip_general_from_user_state(json.loads(row[0]), clean_uid, user_info)
-        _refresh_connected_friends(conn, user_state.get("friends", []))
-        discover = _fetch_directory_for_user(conn, clean_uid, user_state.get("friends", []))
 
+def _finalize_user_response(conn: sqlite3.Connection, uid: str, user_state: dict, general: dict) -> dict:
+    _refresh_connected_friends(conn, user_state.get("friends", []))
+    discover = _fetch_directory_for_user(conn, uid, user_state.get("friends", []))
     merged = merge_general_and_user_state(general, user_state)
     merged["discoverPeople"] = discover
     return merged
 
 
-def save_user_state(state: dict, uid: str, user_info: dict | None = None) -> dict:
-    """Persist ONLY this user's own state under their uid/name/email, return merged view."""
+def load_user_state(uid: str, user_info: dict | None = None, create_if_missing: bool = True) -> dict:
+    """Load merged state (general catalog + verified per-UID state)."""
     _ensure_db_ready()
     clean_uid = sanitize_uid(uid)
     if not clean_uid:
         raise ValueError("Missing valid uid")
-    user_state = strip_general_from_user_state(state, clean_uid, user_info)
-    name = (user_state.get("profile", {}).get("name") or "").strip()
-    email = (user_state.get("profile", {}).get("email") or "").strip()
     general = load_general_data()
-    id_token = (user_info or {}).get("idToken", "")
+    info = dict(user_info or {})
+    info["uid"] = clean_uid
+    id_token = (info.get("idToken") or "").strip()
+    local_secret = (info.get("localSecret") or "").strip()
 
-    with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-        conn.execute(
-            """
-            INSERT INTO user_states (uid, name, email, payload, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(uid) DO UPDATE SET
-                name = excluded.name,
-                email = excluded.email,
-                payload = excluded.payload,
-                updated_at = excluded.updated_at
-            """,
-            (clean_uid, name, email, json.dumps(user_state), now_iso()),
-        )
-        _sync_directory_entry(conn, clean_uid, user_state)
-        _refresh_connected_friends(conn, user_state.get("friends", []))
-        discover = _fetch_directory_for_user(conn, clean_uid, user_state.get("friends", []))
-        conn.commit()
+    with _get_user_lock(clean_uid):
+        def _op(conn: sqlite3.Connection):
+            ok, token_verified, err = _check_uid_ownership(conn, clean_uid, info)
+            if not ok:
+                raise AuthError(err)
+            row = conn.execute("SELECT payload FROM user_states WHERE uid = ?", (clean_uid,)).fetchone()
+            if not row:
+                fs_state = _fs_load_user(clean_uid, id_token) if IS_VERCEL else None
+                raw_seed = fs_state if isinstance(fs_state, dict) else get_clean_user_state(info)
+                user_state = strip_general_from_user_state(raw_seed, clean_uid, info)
+                if create_if_missing:
+                    _upsert_user_row(conn, clean_uid, user_state, token_verified=token_verified, local_secret=local_secret)
+                    conn.commit()
+            else:
+                user_state = strip_general_from_user_state(json.loads(row[0]), clean_uid, info)
+            return _finalize_user_response(conn, clean_uid, user_state, general)
+
+        return _run_db(_op)
+
+
+def save_user_state(state: dict, uid: str, user_info: dict | None = None) -> dict:
+    """Persist ONLY this user's own state under their verified UID, returning merged view."""
+    _ensure_db_ready()
+    clean_uid = sanitize_uid(uid)
+    if not clean_uid:
+        raise ValueError("Missing valid uid")
+    info = dict(user_info or {})
+    info["uid"] = clean_uid
+    user_state = strip_general_from_user_state(state, clean_uid, info)
+    general = load_general_data()
+    id_token = (info.get("idToken") or "").strip()
+    local_secret = (info.get("localSecret") or "").strip()
+
+    with _get_user_lock(clean_uid):
+        def _op(conn: sqlite3.Connection):
+            ok, token_verified, err = _check_uid_ownership(conn, clean_uid, info)
+            if not ok:
+                raise AuthError(err)
+            _upsert_user_row(conn, clean_uid, user_state, token_verified=token_verified, local_secret=local_secret)
+            merged = _finalize_user_response(conn, clean_uid, user_state, general)
+            conn.commit()
+            return merged
+
+        merged = _run_db(_op)
 
     _fs_save_user(clean_uid, id_token, user_state)
-    merged = merge_general_and_user_state(general, user_state)
-    merged["discoverPeople"] = discover
     return merged
 
 
 def mutate_user_state(mutator, uid: str, user_info: dict | None = None) -> dict:
-    """Atomically load, mutate, persist, and return merged state for one user."""
+    """Atomically load, mutate, persist, and return merged state for one verified user."""
     _ensure_db_ready()
     clean_uid = sanitize_uid(uid)
     if not clean_uid:
         raise ValueError("Missing valid uid")
     general = load_general_data()
-    id_token = (user_info or {}).get("idToken", "")
+    info = dict(user_info or {})
+    info["uid"] = clean_uid
+    id_token = (info.get("idToken") or "").strip()
+    local_secret = (info.get("localSecret") or "").strip()
 
-    with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-        row = conn.execute("SELECT payload FROM user_states WHERE uid = ?", (clean_uid,)).fetchone()
-        if row:
-            raw_user = json.loads(row[0])
-        else:
-            fs_state = _fs_load_user(clean_uid, id_token) if IS_VERCEL else None
-            info = dict(user_info or {})
-            info["uid"] = clean_uid
-            raw_user = fs_state if isinstance(fs_state, dict) else get_clean_user_state(info)
+    with _get_user_lock(clean_uid):
+        def _op(conn: sqlite3.Connection):
+            ok, token_verified, err = _check_uid_ownership(conn, clean_uid, info)
+            if not ok:
+                raise AuthError(err)
+            row = conn.execute("SELECT payload FROM user_states WHERE uid = ?", (clean_uid,)).fetchone()
+            if row:
+                raw_user = json.loads(row[0])
+            else:
+                fs_state = _fs_load_user(clean_uid, id_token) if IS_VERCEL else None
+                raw_user = fs_state if isinstance(fs_state, dict) else get_clean_user_state(info)
 
-        user_state = strip_general_from_user_state(raw_user, clean_uid, user_info)
-        # Provide merged view during mutation so mutator can inspect general templates & directory
-        working = merge_general_and_user_state(general, user_state)
-        working["discoverPeople"] = _fetch_directory_for_user(conn, clean_uid, user_state.get("friends", []))
-        mutator(working)
+            user_state = strip_general_from_user_state(raw_user, clean_uid, info)
+            working = merge_general_and_user_state(general, user_state)
+            working["discoverPeople"] = _fetch_directory_for_user(conn, clean_uid, user_state.get("friends", []))
+            mutator(working)
 
-        clean_after = strip_general_from_user_state(working, clean_uid, user_info)
-        name = (clean_after.get("profile", {}).get("name") or "").strip()
-        email = (clean_after.get("profile", {}).get("email") or "").strip()
+            clean_after = strip_general_from_user_state(working, clean_uid, info)
+            _upsert_user_row(conn, clean_uid, clean_after, token_verified=token_verified, local_secret=local_secret)
+            merged = _finalize_user_response(conn, clean_uid, clean_after, general)
+            conn.commit()
+            return clean_after, merged
 
-        conn.execute(
-            """
-            INSERT INTO user_states (uid, name, email, payload, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(uid) DO UPDATE SET
-                name = excluded.name,
-                email = excluded.email,
-                payload = excluded.payload,
-                updated_at = excluded.updated_at
-            """,
-            (clean_uid, name, email, json.dumps(clean_after), now_iso()),
-        )
-        _sync_directory_entry(conn, clean_uid, clean_after)
-        _refresh_connected_friends(conn, clean_after.get("friends", []))
-        discover = _fetch_directory_for_user(conn, clean_uid, clean_after.get("friends", []))
-        conn.commit()
+        clean_after, merged = _run_db(_op)
 
     _fs_save_user(clean_uid, id_token, clean_after)
-    merged = merge_general_and_user_state(general, clean_after)
-    merged["discoverPeople"] = discover
     return merged
 
 
@@ -625,6 +881,7 @@ class RepresentHandler(BaseHTTPRequestHandler):
             "displayName": (self.headers.get("X-Represent-Name") or self.headers.get("X-Pace-Name") or "").strip(),
             "photoURL": (self.headers.get("X-Represent-Photo") or self.headers.get("X-Pace-Photo") or "").strip(),
             "idToken": (self.headers.get("X-Firebase-Token") or "").strip(),
+            "localSecret": (self.headers.get("X-Represent-Secret") or "").strip(),
         }
 
     def _load(self) -> dict:
@@ -636,30 +893,78 @@ class RepresentHandler(BaseHTTPRequestHandler):
     def _mutate(self, mutator) -> dict:
         return mutate_user_state(mutator, self._uid(), self._user_info())
 
-    def _send_json(self, data: dict | list, status: int = 200) -> None:
-        raw = json.dumps(data).encode("utf-8")
+    def _send_security_headers(self, is_html: bool = False) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "geolocation=(), microphone=(), payment=()")
+        if is_html:
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self' https://www.gstatic.com https://apis.google.com https://www.googletagmanager.com; "
+                "connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.google.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com wss://*.firebaseio.com; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "font-src 'self' https://fonts.gstatic.com data:; "
+                "img-src 'self' data: blob: https:; "
+                "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; "
+                "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            )
+            self.send_header("Content-Security-Policy", csp)
+
+    def _send_bytes(self, raw: bytes, content_type: str, cache_control: str, status: int = 200, is_html: bool = False) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        self._send_security_headers(is_html=is_html)
         self.end_headers()
         self.wfile.write(raw)
 
+    def _send_json(self, data: dict | list, status: int = 200) -> None:
+        raw = json.dumps(data).encode("utf-8")
+        self._send_bytes(raw, "application/json; charset=utf-8", "no-store", status=status)
+
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        raw_len = self.headers.get("Content-Length") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("Invalid Content-Length header") from exc
         if length <= 0:
             return {}
+        if length > MAX_BODY_BYTES:
+            raise PayloadTooLargeError(f"Request body exceeds {MAX_BODY_BYTES} bytes limit.")
         raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw) if raw.strip() else {}
+        if not raw.strip():
+            return {}
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON root must be an object")
+        return parsed
+
+    def _guarded(self, fn) -> None:
+        try:
+            fn()
+        except AuthError as err:
+            self._send_json({"error": str(err), "code": "AUTH_REQUIRED"}, status=401)
+        except PayloadTooLargeError as err:
+            self._send_json({"error": str(err), "code": "PAYLOAD_TOO_LARGE"}, status=413)
+        except (ValueError, json.JSONDecodeError):
+            self._send_json({"error": "Invalid request payload"}, status=400)
 
     def _serve_static(self, req_path: str) -> None:
         clean_path = req_path.split("?", 1)[0]
+        unquoted = urllib.parse.unquote(clean_path)
+        if ".." in unquoted.replace("\\", "/").split("/") or "\x00" in unquoted:
+            self.send_error(404, "Not found")
+            return
         if clean_path in ("/", ""):
             clean_path = "/index.html"
+        static_root = STATIC_DIR.resolve()
         target = (STATIC_DIR / clean_path.lstrip("/")).resolve()
-        if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
+        if not target.is_relative_to(static_root) or not target.is_file():
             if Path(clean_path).suffix == "":
-                target = STATIC_DIR / "index.html"
+                target = static_root / "index.html"
             else:
                 self.send_error(404, "Not found")
                 return
@@ -675,27 +980,24 @@ class RepresentHandler(BaseHTTPRequestHandler):
             ctype = "application/octet-stream"
 
         data = target.read_bytes()
-        self.send_response(200)
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-        else:
-            self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "public, max-age=3600")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        is_html = ctype == "text/html"
+        is_text = ctype.startswith("text/") or ctype in ("application/javascript", "application/json")
+        self._send_bytes(
+            data,
+            f"{ctype}; charset=utf-8" if is_text else ctype,
+            "no-store" if is_text else "public, max-age=3600",
+            status=200,
+            is_html=is_html,
+        )
 
     def do_GET(self) -> None:
+        self._guarded(self._handle_get)
+
+    def _handle_get(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if path == "/favicon.ico":
             svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#090909"/><circle cx="16" cy="16" r="7" fill="none" stroke="#FF4D2E" stroke-width="3.5"/></svg>'
-            self.send_response(200)
-            self.send_header("Content-Type", "image/svg+xml")
-            self.send_header("Content-Length", str(len(svg)))
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.end_headers()
-            self.wfile.write(svg)
+            self._send_bytes(svg, "image/svg+xml", "public, max-age=86400")
             return
         if path == "/api/health":
             self._send_json({"ok": True, "ai": get_ai_status(), "generalCatalogVersion": 2, "runtime": "vercel" if IS_VERCEL else "local"})
@@ -707,7 +1009,7 @@ class RepresentHandler(BaseHTTPRequestHandler):
             self._send_json(get_ai_status())
             return
         if path == "/api/general":
-            self._send_json({"general": load_general_data()})
+            self._send_bytes(load_general_bytes(), "application/json; charset=utf-8", "no-store")
             return
         if path == "/api/state":
             if not self._require_uid():
@@ -727,28 +1029,26 @@ class RepresentHandler(BaseHTTPRequestHandler):
         self._serve_static(path)
 
     def do_PUT(self) -> None:
+        self._guarded(self._handle_put)
+
+    def _handle_put(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if not self._require_uid():
             return
-        try:
-            body = self._read_json_body()
-        except Exception:
-            self._send_json({"error": "Invalid JSON"}, status=400)
-            return
+        body = self._read_json_body()
         if path == "/api/state":
             self._send_json(self._save(body))
             return
         self._send_json({"error": "Endpoint not found"}, status=404)
 
     def do_PATCH(self) -> None:
+        self._guarded(self._handle_patch)
+
+    def _handle_patch(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if not self._require_uid():
             return
-        try:
-            body = self._read_json_body()
-        except Exception:
-            self._send_json({"error": "Invalid JSON"}, status=400)
-            return
+        body = self._read_json_body()
 
         if path == "/api/profile":
             def update_profile(state: dict):
@@ -874,12 +1174,11 @@ class RepresentHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found"}, status=404)
 
     def do_POST(self) -> None:
+        self._guarded(self._handle_post)
+
+    def _handle_post(self) -> None:
         path = urllib.parse.urlparse(self.path).path
-        try:
-            body = self._read_json_body()
-        except Exception:
-            self._send_json({"error": "Invalid JSON"}, status=400)
-            return
+        body = self._read_json_body()
 
         if path == "/api/auth/sync":
             _ensure_db_ready()
@@ -887,50 +1186,67 @@ class RepresentHandler(BaseHTTPRequestHandler):
             if not uid:
                 self._send_json({"error": "Missing user uid for auth sync"}, status=400)
                 return
+            hdr_info = self._user_info()
             info = {
                 "uid": uid,
-                "email": (body.get("email") or self._user_info().get("email") or "").strip(),
-                "displayName": (body.get("displayName") or self._user_info().get("displayName") or "").strip(),
-                "photoURL": (body.get("photoURL") or self._user_info().get("photoURL") or "").strip(),
-                "idToken": (body.get("idToken") or self._user_info().get("idToken") or "").strip(),
+                "email": str(body.get("email") or hdr_info.get("email") or "").strip()[:120],
+                "displayName": str(body.get("displayName") or hdr_info.get("displayName") or "").strip()[:60],
+                "photoURL": str(body.get("photoURL") or hdr_info.get("photoURL") or "").strip(),
+                "idToken": str(body.get("idToken") or hdr_info.get("idToken") or "").strip(),
+                "localSecret": str(body.get("localSecret") or hdr_info.get("localSecret") or "").strip(),
             }
             remote_state = body.get("remoteState")
-            remote_ms = int(body.get("remoteUpdatedAtMs") or 0)
+            remote_ms = _clamp_int(body.get("remoteUpdatedAtMs", 0), 0, 9_999_999_999_999, 0)
             if not remote_state and IS_VERCEL and info["idToken"]:
                 fs_remote = _fs_load_user(uid, info["idToken"])
                 if isinstance(fs_remote, dict):
                     remote_state = fs_remote
                     remote_ms = int(time.time() * 1000)
-            with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-                row = conn.execute("SELECT payload, updated_at FROM user_states WHERE uid = ?", (uid,)).fetchone()
-                local_state = strip_general_from_user_state(json.loads(row[0]), uid, info) if row else None
-                local_ms = 0
-                if row and row[1]:
-                    try:
-                        local_ms = int(datetime.fromisoformat(row[1].replace("Z", "+00:00")).timestamp() * 1000)
-                    except Exception:
-                        local_ms = 0
 
-            if remote_state and (not local_state or remote_ms > local_ms):
-                synced = strip_general_from_user_state(remote_state, uid, info)
-                result = save_user_state(synced, uid, info)
-                self._send_json({"state": result, "source": "firestore", "syncedFrom": "firestore"})
-                return
+            general = load_general_data()
+            with _get_user_lock(uid):
+                def _sync_op(conn: sqlite3.Connection):
+                    ok, token_verified, err = _check_uid_ownership(conn, uid, info)
+                    if not ok:
+                        raise AuthError(err)
+                    row = conn.execute("SELECT payload, updated_at FROM user_states WHERE uid = ?", (uid,)).fetchone()
+                    local_state = strip_general_from_user_state(json.loads(row[0]), uid, info) if row else None
+                    local_ms = 0
+                    if row and row[1]:
+                        try:
+                            local_ms = int(datetime.fromisoformat(row[1].replace("Z", "+00:00")).timestamp() * 1000)
+                        except Exception:
+                            local_ms = 0
 
-            if local_state:
-                if info["email"] and not local_state["profile"].get("email"):
-                    local_state["profile"]["email"] = info["email"]
-                if info["displayName"] and local_state["profile"].get("name", "Athlete") in ("", "Athlete"):
-                    local_state["profile"]["name"] = info["displayName"]
-                if info["photoURL"] and not local_state["profile"].get("avatar"):
-                    local_state["profile"]["avatar"] = info["photoURL"]
-                result = save_user_state(local_state, uid, info)
-                self._send_json({"state": result, "source": "sqlite", "syncedFrom": "sqlite"})
-                return
+                    if remote_state and (not local_state or remote_ms > local_ms):
+                        synced = strip_general_from_user_state(remote_state, uid, info)
+                        _upsert_user_row(conn, uid, synced, token_verified=token_verified, local_secret=info["localSecret"])
+                        merged = _finalize_user_response(conn, uid, synced, general)
+                        conn.commit()
+                        return synced, merged, "firestore"
 
-            fresh = get_clean_user_state(info)
-            result = save_user_state(fresh, uid, info)
-            self._send_json({"state": result, "source": "new_user", "syncedFrom": "new_user"})
+                    if local_state:
+                        if info["email"] and not local_state["profile"].get("email"):
+                            local_state["profile"]["email"] = info["email"]
+                        if info["displayName"] and local_state["profile"].get("name", "Athlete") in ("", "Athlete"):
+                            local_state["profile"]["name"] = info["displayName"]
+                        if info["photoURL"] and not local_state["profile"].get("avatar"):
+                            local_state["profile"]["avatar"] = _is_safe_media_url(info["photoURL"])
+                        _upsert_user_row(conn, uid, local_state, token_verified=token_verified, local_secret=info["localSecret"])
+                        merged = _finalize_user_response(conn, uid, local_state, general)
+                        conn.commit()
+                        return local_state, merged, "sqlite"
+
+                    fresh = strip_general_from_user_state(get_clean_user_state(info), uid, info)
+                    _upsert_user_row(conn, uid, fresh, token_verified=token_verified, local_secret=info["localSecret"])
+                    merged = _finalize_user_response(conn, uid, fresh, general)
+                    conn.commit()
+                    return fresh, merged, "new_user"
+
+                final_user_state, result, source = _run_db(_sync_op)
+
+            _fs_save_user(uid, info["idToken"], final_user_state)
+            self._send_json({"state": result, "source": source, "syncedFrom": source})
             return
 
         if not self._require_uid():
@@ -989,17 +1305,17 @@ class RepresentHandler(BaseHTTPRequestHandler):
                         0,
                         {
                             "id": make_id("saved"),
-                            "title": title,
-                            "category": body.get("category") or "Meal",
-                            "kcal": int(body.get("kcal", 0)),
-                            "protein": int(body.get("protein", 0)),
-                            "carbs": int(body.get("carbs", 0)),
-                            "fats": int(body.get("fats", 0)),
-                            "totalWeightG": int(body.get("totalWeightG", 250)),
-                            "image": body.get("image"),
-                            "emoji": body.get("emoji") or "🍽️",
-                            "goalNote": body.get("goalNote") or "",
-                            "ingredients": body.get("ingredients") or [],
+                            "title": title[:80],
+                            "category": str(body.get("category") or "Meal")[:32],
+                            "kcal": _clamp_int(body.get("kcal", 0), 0, 20000, 0),
+                            "protein": _clamp_int(body.get("protein", 0), 0, 2000, 0),
+                            "carbs": _clamp_int(body.get("carbs", 0), 0, 2000, 0),
+                            "fats": _clamp_int(body.get("fats", 0), 0, 2000, 0),
+                            "totalWeightG": _clamp_int(body.get("totalWeightG", 250), 1, 10000, 250),
+                            "image": _is_safe_media_url(body.get("image")) or None,
+                            "emoji": str(body.get("emoji") or "🍽️")[:8],
+                            "goalNote": str(body.get("goalNote") or "")[:300],
+                            "ingredients": body.get("ingredients") if isinstance(body.get("ingredients"), list) else [],
                         },
                     )
 
@@ -1008,25 +1324,25 @@ class RepresentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/nutrition/meals":
             def add_meal(state: dict):
-                day_key = body.get("date") or date.today().isoformat()
+                day_key = str(body.get("date") or date.today().isoformat())[:16]
                 days = state["nutrition"].setdefault("days", {})
                 day_data = days.setdefault(day_key, {"waterLiters": 0.0, "meals": []})
-                meal_title = (body.get("title") or "Logged Meal").strip()
+                meal_title = str(body.get("title") or "Logged Meal").strip()[:80]
                 meal = {
                     "id": make_id("meal"),
-                    "time": body.get("time") or datetime.now().strftime("%I:%M %p").lstrip("0"),
-                    "category": body.get("category") or "Meal",
+                    "time": str(body.get("time") or datetime.now().strftime("%I:%M %p").lstrip("0"))[:24],
+                    "category": str(body.get("category") or "Meal")[:32],
                     "title": meal_title,
-                    "kcal": int(body.get("kcal", 0)),
-                    "protein": int(body.get("protein", 0)),
-                    "carbs": int(body.get("carbs", 0)),
-                    "fats": int(body.get("fats", 0)),
-                    "totalWeightG": int(body.get("totalWeightG", 250)),
-                    "ingredients": body.get("ingredients") or [],
-                    "goalNote": body.get("goalNote") or "",
-                    "emoji": body.get("emoji") or "🍽️",
+                    "kcal": _clamp_int(body.get("kcal", 0), 0, 20000, 0),
+                    "protein": _clamp_int(body.get("protein", 0), 0, 2000, 0),
+                    "carbs": _clamp_int(body.get("carbs", 0), 0, 2000, 0),
+                    "fats": _clamp_int(body.get("fats", 0), 0, 2000, 0),
+                    "totalWeightG": _clamp_int(body.get("totalWeightG", 250), 1, 10000, 250),
+                    "ingredients": body.get("ingredients") if isinstance(body.get("ingredients"), list) else [],
+                    "goalNote": str(body.get("goalNote") or "")[:300],
+                    "emoji": str(body.get("emoji") or "🍽️")[:8],
                     "saved": bool(body.get("saved", False)),
-                    "image": body.get("image"),
+                    "image": _is_safe_media_url(body.get("image")) or None,
                     "reactions": 0,
                     "userReacted": False,
                 }
@@ -1349,17 +1665,17 @@ class RepresentHandler(BaseHTTPRequestHandler):
 
                 item = {
                     "id": make_id("tr"),
-                    "title": (body.get("title") or "Custom tracker").strip(),
+                    "title": str(body.get("title") or "Custom tracker").strip()[:80],
                     "kind": kind,
-                    "privacy": privacy,
+                    "privacy": privacy if privacy in ("friends", "everyone", "just_me") else "friends",
                     "tags": tags,
                     "done": False,
-                    "value": int(body.get("value", 0)),
-                    "target": max(1, int(body.get("target", 10))),
-                    "unit": body.get("unit", "times"),
-                    "rating": int(body.get("rating", 3)),
-                    "timerSeconds": int(body.get("timerSeconds", 900)),
-                    "initialTimerSeconds": int(body.get("timerSeconds", 900)),
+                    "value": _clamp_int(body.get("value", 0), 0, 100000, 0),
+                    "target": _clamp_int(body.get("target", 10), 1, 100000, 10),
+                    "unit": str(body.get("unit") or "times")[:24],
+                    "rating": _clamp_int(body.get("rating", 3), 0, 5, 3),
+                    "timerSeconds": _clamp_int(body.get("timerSeconds", 900), 10, 86400, 900),
+                    "initialTimerSeconds": _clamp_int(body.get("timerSeconds", 900), 10, 86400, 900),
                     "heatmap": [False] * 28,
                 }
                 state["trackers"].setdefault("custom", []).append(item)
@@ -1379,10 +1695,10 @@ class RepresentHandler(BaseHTTPRequestHandler):
                     "timeAgo": "Just now",
                     "category": category,
                     "locationLabel": {"workouts": "Gym", "meals": "Nutrition", "routines": "Routine"}.get(category, "Check-in"),
-                    "badge": body.get("badge") or "",
-                    "title": body.get("title"),
-                    "caption": body.get("caption"),
-                    "image": body.get("image"),
+                    "badge": str(body.get("badge") or "")[:32],
+                    "title": str(body.get("title") or "")[:100] if body.get("title") is not None else None,
+                    "caption": str(body.get("caption") or "")[:500] if body.get("caption") is not None else None,
+                    "image": _is_safe_media_url(body.get("image")) or None,
                     "photoPill": body.get("photoPill"),
                     "stats": body.get("stats"),
                     "exercises": body.get("exercises"),
@@ -1517,6 +1833,9 @@ class RepresentHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found"}, status=404)
 
     def do_DELETE(self) -> None:
+        self._guarded(self._handle_delete)
+
+    def _handle_delete(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         uid = self._require_uid()
         if not uid:
@@ -1524,10 +1843,17 @@ class RepresentHandler(BaseHTTPRequestHandler):
 
         if path == "/api/account":
             _ensure_db_ready()
-            with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
-                conn.execute("DELETE FROM user_states WHERE uid = ?", (uid,))
-                conn.execute("DELETE FROM user_directory WHERE uid = ?", (uid,))
-                conn.commit()
+            info = self._user_info()
+            with _get_user_lock(uid):
+                def _del_op(conn: sqlite3.Connection):
+                    ok, _, err = _check_uid_ownership(conn, uid, info)
+                    if not ok:
+                        raise AuthError(err)
+                    conn.execute("DELETE FROM user_states WHERE uid = ?", (uid,))
+                    conn.execute("DELETE FROM user_directory WHERE uid = ?", (uid,))
+                    conn.commit()
+
+                _run_db(_del_op)
             self._send_json({"deleted": True, "uid": uid})
             return
 
@@ -1576,12 +1902,14 @@ PaceHandler = RepresentHandler
 class ExclusiveHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
+    request_queue_size = 64
 
 
 class ExclusiveHTTPServer6(ThreadingHTTPServer):
     address_family = socket.AF_INET6
     allow_reuse_address = False
     daemon_threads = True
+    request_queue_size = 64
 
 
 def run_server(port: int = 8080) -> None:

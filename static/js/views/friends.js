@@ -9,7 +9,7 @@ import {
 import { showToast } from '../components/toast.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
-import { escapeHtml, icon, renderAvatarHtml } from '../utils.js';
+import { escapeHtml, icon, renderAvatarHtml, safeMediaUrl } from '../utils.js';
 
 const FEED_FILTERS = [
   { id: 'all', label: 'All' },
@@ -80,10 +80,10 @@ function renderFeedCard(post) {
 
       <!-- Photo Banner (Workouts & Nutrition) -->
       ${
-        post.image
+        safeMediaUrl(post.image)
           ? `
         <div class="feed-banner">
-          <img src="${escapeHtml(post.image)}" alt="${escapeHtml(post.imageAlt || post.title || '')}">
+          <img src="${escapeHtml(safeMediaUrl(post.image))}" alt="${escapeHtml(post.imageAlt || post.title || '')}">
           <div class="hero-scrim" style="background:linear-gradient(to top,#090909 0%,rgba(9,9,9,0.5) 55%,transparent 100%);" aria-hidden="true"></div>
           ${
             post.photoPill

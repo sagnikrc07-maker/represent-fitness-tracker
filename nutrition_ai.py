@@ -12,19 +12,31 @@ from datetime import datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+_ENV_CACHE: tuple[float, dict[str, str]] = (-1.0, {})
+_ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+_MAX_IMAGE_B64_CHARS = 2_500_000
 
 
 def read_env_dict() -> dict[str, str]:
-    """Read key-value pairs from local .env file if present."""
-    env_vals: dict[str, str] = {}
+    """Read key-value pairs from local .env file with mtime caching."""
+    global _ENV_CACHE
     env_path = BASE_DIR / ".env"
-    if env_path.exists():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            env_vals[k.strip()] = v.strip().strip('"').strip("'")
+    try:
+        mtime = env_path.stat().st_mtime
+    except OSError:
+        _ENV_CACHE = (-1.0, {})
+        return {}
+    if _ENV_CACHE[0] == mtime:
+        return _ENV_CACHE[1]
+
+    env_vals: dict[str, str] = {}
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env_vals[k.strip()] = v.strip().strip('"').strip("'")
+    _ENV_CACHE = (mtime, env_vals)
     return env_vals
 
 
@@ -361,7 +373,8 @@ def _sample_scan_locally(mode: str, note: str, barcode: str, hint: str, state: d
 
 
 def _call_gemini_json(api_key: str, model: str, parts: list[dict], schema: dict) -> dict:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    clean_model = model if re.fullmatch(r"[A-Za-z0-9._-]+", model or "") else "gemini-3.5-flash"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
     payload = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
@@ -374,7 +387,7 @@ def _call_gemini_json(api_key: str, model: str, parts: list[dict], schema: dict)
         url,
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
         raw = json.loads(resp.read().decode("utf-8"))
@@ -385,13 +398,13 @@ def _call_gemini_json(api_key: str, model: str, parts: list[dict], schema: dict)
 def analyze_nutrition(payload: dict, state: dict) -> dict:
     """Analyze a meal from photo, nutrition label, barcode, or natural-language text."""
     api_key, model = load_env_config()
-    mode = payload.get("mode", "scan_food")
-    text = (payload.get("text") or "").strip()
-    note = (payload.get("note") or "").strip()
-    barcode = (payload.get("barcode") or "").strip()
-    image_b64 = payload.get("imageBase64") or ""
-    hint = payload.get("sampleHint") or ""
-    date_key = payload.get("date") or datetime.now().date().isoformat()
+    mode = str(payload.get("mode") or "scan_food")[:32]
+    text = str(payload.get("text") or "").strip()[:600]
+    note = str(payload.get("note") or "").strip()[:240]
+    barcode = str(payload.get("barcode") or "").strip()[:64]
+    image_b64 = str(payload.get("imageBase64") or "")
+    hint = str(payload.get("sampleHint") or "")[:120]
+    date_key = str(payload.get("date") or datetime.now().date().isoformat())[:16]
 
     if api_key:
         try:
@@ -418,8 +431,9 @@ def analyze_nutrition(payload: dict, state: dict) -> dict:
             parts: list[dict] = [{"text": prompt}]
             if image_b64 and "base64," in image_b64:
                 header, b64_data = image_b64.split("base64,", 1)
-                mime = header.split(":", 1)[1].split(";", 1)[0] if ":" in header else "image/jpeg"
-                parts.append({"inlineData": {"mimeType": mime, "data": b64_data}})
+                mime = (header.split(":", 1)[1].split(";", 1)[0] if ":" in header else "image/jpeg").lower()
+                if mime in _ALLOWED_IMAGE_MIMES and 0 < len(b64_data) <= _MAX_IMAGE_B64_CHARS:
+                    parts.append({"inlineData": {"mimeType": mime, "data": b64_data}})
 
             schema = {
                 "type": "OBJECT",

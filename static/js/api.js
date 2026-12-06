@@ -6,6 +6,7 @@ let authMeta = {
   displayName: '',
   photoURL: '',
   idToken: '',
+  localSecret: '',
 };
 
 const GENERAL_CACHE_KEY = 'represent_general_catalog_v2';
@@ -48,6 +49,7 @@ async function request(method, url, body, signal) {
     if (authMeta.displayName) headers['X-Represent-Name'] = authMeta.displayName;
     if (authMeta.photoURL) headers['X-Represent-Photo'] = authMeta.photoURL;
     if (authMeta.idToken) headers['X-Firebase-Token'] = authMeta.idToken;
+    if (authMeta.localSecret) headers['X-Represent-Secret'] = authMeta.localSecret;
   }
 
   const opts = { method, headers, signal };
@@ -89,6 +91,7 @@ export const api = {
       displayName: user?.displayName || '',
       photoURL: user?.photoURL || '',
       idToken: user?.idToken || '',
+      localSecret: user?.localSecret || '',
     };
   },
   getAuthUid: () => authMeta.uid || '',

@@ -55,7 +55,10 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(false);
@@ -69,19 +72,24 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                String host = uri.getHost() != null ? uri.getHost() : "";
-                if (host.endsWith(".vercel.app")
-                        || host.endsWith(".firebaseapp.com")
-                        || host.endsWith(".google.com")
-                        || host.equals("localhost")) {
-                    return false;
-                }
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                if ("https".equals(scheme)) {
+                    if (host.equals("represent-fitness-tracker.vercel.app")
+                            || host.endsWith(".firebaseapp.com")
+                            || host.endsWith(".google.com")) {
+                        return false;
+                    }
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception ignored) {
+                    }
                     return true;
-                } catch (Exception ignored) {
+                }
+                if ("http".equals(scheme) && ("localhost".equals(host) || "127.0.0.1".equals(host))) {
                     return false;
                 }
+                return true;
             }
         });
 

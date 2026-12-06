@@ -8,7 +8,7 @@ import {
 } from '../components/modals.js';
 import { showToast } from '../components/toast.js';
 import { store } from '../store.js';
-import { buildSparklinePath, escapeHtml, formatNumber, formatRestClock, icon } from '../utils.js';
+import { buildSparklinePath, escapeHtml, formatNumber, formatRestClock, icon, safeMediaUrl } from '../utils.js';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -304,7 +304,7 @@ export function renderTrackersView() {
                       return `
                         <div class="cal-day-cell">
                           <button type="button" ${canEdit ? `data-heatmap-dot="${c.dotIdx}" data-habit-id="${escapeHtml(deepWork.id)}"` : 'data-cal-readonly'} class="cal-day-btn ${c.inMonth ? '' : 'other-month'} ${canEdit ? 'editable' : ''} ${ringClass} ${c.avatar ? 'has-shared-avatar' : ''}" aria-label="${c.inMonth ? `Day ${c.day}` : 'Adjacent month'}">
-                            ${c.avatar ? `<img src="${escapeHtml(c.avatar)}" alt="" class="cal-day-avatar">` : ''}
+                            ${safeMediaUrl(c.avatar) ? `<img src="${escapeHtml(safeMediaUrl(c.avatar))}" alt="" class="cal-day-avatar">` : ''}
                             <span class="${c.avatar ? 'cal-day-avatar-num' : ''}">${c.day}</span>
                           </button>
                           <span class="cal-dot-mark ${dotClass}"></span>
@@ -528,8 +528,8 @@ export function renderTrackersView() {
                         <span class="t-title-md ${h.done ? 'text-muted' : 'text-white'} truncate" style="font-size:15px;">${escapeHtml(h.title)}</span>
                         <div class="flex items-center gap-sm">
                           ${
-                            friendAvs.length > 0
-                              ? `<span class="mini-avatar-stack">${friendAvs.map((f) => `<img src="${escapeHtml(f.avatar)}" alt="${escapeHtml(f.firstName)}">`).join('')}</span>`
+                            friendAvs.filter((f) => safeMediaUrl(f.avatar)).length > 0
+                              ? `<span class="mini-avatar-stack">${friendAvs.map((f) => safeMediaUrl(f.avatar) ? `<img src="${escapeHtml(safeMediaUrl(f.avatar))}" alt="${escapeHtml(f.firstName)}">` : '').join('')}</span>`
                               : ''
                           }
                           <span class="t-caption text-muted truncate">${escapeHtml(meta.sub)}${isShared ? ' · Shared' : ''}</span>

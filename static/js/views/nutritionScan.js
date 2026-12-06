@@ -5,7 +5,7 @@ import { openSavedMealsModal } from '../components/modals.js';
 import { showToast } from '../components/toast.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
-import { escapeHtml, icon, resizeImageFileToDataUrl } from '../utils.js';
+import { escapeHtml, icon, resizeImageFileToDataUrl, safeMediaUrl } from '../utils.js';
 
 const SCAN_MODES = [
   { id: 'scan_food', label: 'Scan Food', ic: 'scan_food' },
@@ -131,12 +131,12 @@ export function renderNutritionScanView() {
               <video id="scanner-video" class="scanner-video" autoplay playsinline muted style="display:${scanRuntime.cameraReady && !scanRuntime.previewImage ? 'block' : 'none'};"></video>
 
               ${
-                scanRuntime.previewImage
+                safeMediaUrl(scanRuntime.previewImage)
                   ? `
-                <img src="${escapeHtml(scanRuntime.previewImage)}" alt="Captured food preview" class="scan-img-sharp">
+                <img src="${escapeHtml(safeMediaUrl(scanRuntime.previewImage))}" alt="Captured food preview" class="scan-img-sharp">
                 ${
                   scanRuntime.isScanning
-                    ? `<img src="${escapeHtml(scanRuntime.previewImage)}" alt="" aria-hidden="true" class="scan-img-blur">
+                    ? `<img src="${escapeHtml(safeMediaUrl(scanRuntime.previewImage))}" alt="" aria-hidden="true" class="scan-img-blur">
                        <div class="scan-beam-line" aria-hidden="true"></div>`
                     : ''
                 }

@@ -3,7 +3,7 @@
 import { showToast } from '../components/toast.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
-import { escapeHtml, formatNumber, icon, renderAvatarHtml } from '../utils.js';
+import { escapeHtml, formatNumber, icon, renderAvatarHtml, safeMediaUrl } from '../utils.js';
 
 const PROFILE_TABS = [
   { id: 'routine', label: "Today's routine" },
@@ -138,7 +138,7 @@ function renderTabBody(friend, tab, dayName, rp, pct) {
           .map(
             (m) => `
           <div class="card flex items-center gap-md" style="padding:12px;">
-            ${m.image ? `<img src="${escapeHtml(m.image)}" alt="${escapeHtml(m.title)}" style="width:48px;height:48px;border-radius:10px;object-fit:cover;">` : ''}
+            ${safeMediaUrl(m.image) ? `<img src="${escapeHtml(safeMediaUrl(m.image))}" alt="${escapeHtml(m.title)}" style="width:48px;height:48px;border-radius:10px;object-fit:cover;">` : ''}
             <div class="flex flex-col min-w-0 flex-1">
               <span class="t-caption text-muted tabular-nums">${escapeHtml(m.time)}</span>
               <span class="t-title-md text-white truncate">${escapeHtml(m.title)}</span>
@@ -245,10 +245,10 @@ function renderTabBody(friend, tab, dayName, rp, pct) {
                 <span class="timeline-dot ${dotCls}" aria-hidden="true"></span>
                 <div class="flex-1 min-w-0 flex flex-col gap-xs">
                   <span class="${item.status === 'upcoming' ? 't-body-md text-muted' : 't-label-md text-white'}">${escapeHtml(item.title)}</span>
-                  ${item.image
+                  ${safeMediaUrl(item.image)
             ? `
                     <div class="flex items-center gap-md" style="border-radius:12px;background:var(--charcoal-surface);border:1px solid var(--soft-border);padding:8px;">
-                      <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title)}" style="width:40px;height:40px;border-radius:8px;object-fit:cover;">
+                      <img src="${escapeHtml(safeMediaUrl(item.image))}" alt="${escapeHtml(item.title)}" style="width:40px;height:40px;border-radius:8px;object-fit:cover;">
                       <span class="t-caption text-muted tabular-nums">${escapeHtml(item.detail || '')}</span>
                     </div>
                   `

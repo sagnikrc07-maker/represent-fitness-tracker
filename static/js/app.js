@@ -2,7 +2,7 @@
 
 import { router } from './router.js';
 import { store } from './store.js';
-import { formatDurationClock, formatRestClock } from './utils.js';
+import { escapeHtml, formatDurationClock, formatRestClock } from './utils.js';
 import { bindAuthView, renderAuthView } from './views/auth.js';
 import { bindFriendProfileView, renderFriendProfileView } from './views/friendProfile.js';
 import { bindFriendsView, renderFriendsView } from './views/friends.js';
@@ -169,12 +169,17 @@ async function bootstrap() {
       shellEl.innerHTML = `
         <main class="screen-main" style="justify-content:center;text-align:center;">
           <h1 class="t-headline-md text-white">Could not connect to Represent server</h1>
-          <p class="t-body-sm text-muted">${String(err?.message || err)}</p>
-          <button type="button" onclick="location.reload()" class="btn-primary" style="align-self:center;">Retry</button>
+          <p class="t-body-sm text-muted">${escapeHtml(String(err?.message || err))}</p>
+          <button type="button" id="retry-boot-btn" class="btn-primary" style="align-self:center;">Retry</button>
         </main>
       `;
+      shellEl.querySelector('#retry-boot-btn')?.addEventListener('click', () => location.reload());
     }
   }
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
 bootstrap();

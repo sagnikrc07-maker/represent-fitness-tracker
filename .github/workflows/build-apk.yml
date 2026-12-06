@@ -6,7 +6,7 @@ on:
       app_url:
         description: "Deployed Represent Vercel URL"
         required: false
-        default: "https://pace-fitness-tracker-zeta.vercel.app"
+        default: "https://represent-fitness-tracker.vercel.app"
   push:
     branches: ["main"]
     paths:
@@ -42,20 +42,21 @@ jobs:
       - name: Generate ephemeral release signing keystore
         run: |
           mkdir -p /tmp/keystore
+          KS_PASS=$(openssl rand -hex 24)
+          echo "::add-mask::$KS_PASS"
+          echo "ANDROID_KEYSTORE_PATH=/tmp/keystore/represent-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=representkey" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASS=$KS_PASS" >> "$GITHUB_ENV"
           keytool -genkeypair -v \
             -keystore /tmp/keystore/represent-release.jks \
             -alias representkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass representbuild2026 -keypass representbuild2026 \
+            -storepass "$KS_PASS" -keypass "$KS_PASS" \
             -dname "CN=Represent App, O=Represent, C=IN"
 
       - name: Build signed Release APK
         working-directory: android
-        env:
-          ANDROID_KEYSTORE_PATH: /tmp/keystore/represent-release.jks
-          ANDROID_KEYSTORE_PASS: representbuild2026
-          ANDROID_KEY_ALIAS: representkey
-          ANDROID_KEY_PASS: representbuild2026
         run: |
           APP_URL="${{ inputs.app_url }}"
           if [ -z "$APP_URL" ]; then

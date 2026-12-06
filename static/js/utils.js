@@ -10,6 +10,29 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+export function safeMediaUrl(src) {
+  const clean = String(src || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith('/assets/') || clean.startsWith('blob:')) {
+    return clean;
+  }
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(clean)) {
+    return clean;
+  }
+  try {
+    const parsed = new URL(clean, window.location.origin);
+    if (parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return parsed.href;
+    }
+  } catch (_) {
+    return '';
+  }
+  return '';
+}
+
 export function getInitials(name) {
   const parts = String(name || 'Athlete')
     .trim()
@@ -21,7 +44,7 @@ export function getInitials(name) {
 }
 
 export function renderAvatarHtml(src, name, className = 'header-avatar', extraStyle = '') {
-  const cleanSrc = String(src || '').trim();
+  const cleanSrc = safeMediaUrl(src);
   const label = escapeHtml(name || 'Athlete');
   if (cleanSrc) {
     return `<img src="${escapeHtml(cleanSrc)}" alt="${label}" class="${className}"${extraStyle ? ` style="${extraStyle}"` : ''}>`;
