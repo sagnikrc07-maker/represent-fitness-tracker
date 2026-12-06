@@ -14,9 +14,15 @@ import {
 } from './firebase.js';
 import { getDayKeys, playRestChime } from './utils.js';
 
-const LOCAL_PROFILE_KEY = 'pace_local_profile_v2';
+const LOCAL_PROFILE_KEY = 'represent_local_profile_v2';
+try {
+  if (!localStorage.getItem(LOCAL_PROFILE_KEY) && localStorage.getItem('pace_local_profile_v2')) {
+    localStorage.setItem(LOCAL_PROFILE_KEY, localStorage.getItem('pace_local_profile_v2'));
+    localStorage.removeItem('pace_local_profile_v2');
+  }
+} catch (_) {}
 
-class PaceStore {
+class RepresentStore {
   constructor() {
     this.state = null;
     this.authUser = null; // { uid, email, displayName, photoURL, isGuest } | null
@@ -541,4 +547,4 @@ class PaceStore {
   }
 }
 
-export const store = new PaceStore();
+export const store = new RepresentStore();

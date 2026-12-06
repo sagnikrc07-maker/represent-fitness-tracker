@@ -1,5 +1,5 @@
 /**
- * Firebase Web SDK v13.4.0 client for Pace Auth & Cloud Firestore.
+ * Firebase Web SDK v13.4.0 client for Represent Auth & Cloud Firestore.
  * Loads project configuration dynamically from `/api/firebase-config` (backed
  * by `.env` / Vercel Environment Variables) with zero hardcoded credentials in client source.
  */
@@ -70,7 +70,7 @@ export async function ensureFirebaseReady() {
       firebaseConfigured = true;
       return true;
     } catch (err) {
-      console.warn('[Pace Auth] Firebase config unavailable:', err?.message || err);
+      console.warn('[Represent Auth] Firebase config unavailable:', err?.message || err);
       firebaseConfigured = false;
       return false;
     }
@@ -95,7 +95,7 @@ export async function consumeAuthRedirect() {
     const res = await getRedirectResult(auth);
     return res?.user || null;
   } catch (err) {
-    console.warn('[Pace Auth] Redirect result warning:', err?.code || err?.message);
+    console.warn('[Represent Auth] Redirect result warning:', err?.code || err?.message);
     return null;
   }
 }
@@ -195,7 +195,7 @@ export async function loadUserFirestoreDoc(uid) {
       state: data.state || null,
     };
   } catch (err) {
-    console.warn('[Pace Firestore] Load failed (offline/rules fallback):', err?.code || err?.message);
+    console.warn('[Represent Firestore] Load failed (offline/rules fallback):', err?.code || err?.message);
     return null;
   }
 }
@@ -245,7 +245,7 @@ export async function saveUserFirestoreDoc(uid, state, userMeta = {}) {
     }
     return true;
   } catch (err) {
-    console.warn('[Pace Firestore] Save skipped:', err?.code || err?.message);
+    console.warn('[Represent Firestore] Save skipped:', err?.code || err?.message);
     return false;
   }
 }

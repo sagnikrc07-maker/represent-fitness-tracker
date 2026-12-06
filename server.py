@@ -1,4 +1,4 @@
-"""Pace local full-stack HTTP server with SQLite per-user persistence and general catalog."""
+"""Represent local full-stack HTTP server with SQLite per-user persistence and general catalog."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import threading
@@ -30,7 +31,7 @@ BASE_DIR = Path(__file__).resolve().parent
 IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 STATIC_DIR = (BASE_DIR / "static") if (BASE_DIR / "static").is_dir() else (BASE_DIR / "public")
 DATA_DIR = Path("/tmp") if IS_VERCEL else (BASE_DIR / "data")
-DB_PATH = Path("/tmp/pace.db") if IS_VERCEL else (DATA_DIR / "pace.db")
+DB_PATH = Path("/tmp/represent.db") if IS_VERCEL else (DATA_DIR / "represent.db")
 DB_LOCK = threading.Lock()
 _DB_READY = False
 
@@ -70,6 +71,9 @@ def make_id(prefix: str) -> str:
 def ensure_db() -> None:
     """Create strict 3-table schema: general_data, user_states, user_directory."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    legacy_db = DATA_DIR / "pace.db"
+    if not DB_PATH.exists() and legacy_db.exists():
+        shutil.copy2(legacy_db, DB_PATH)
     general = get_general_data()
     with DB_LOCK, sqlite3.connect(DB_PATH) as conn:
         conn.execute("DROP TABLE IF EXISTS app_state")
@@ -398,8 +402,8 @@ def _build_friend_snapshot(other_state: dict, is_friend: bool = False) -> dict:
         "avatar": p.get("avatar") or "",
         "isFriend": is_friend,
         "activeNow": p.get("status") == "Training" or bool(other_state.get("workouts", {}).get("activeWorkout")),
-        "shortStatus": "Training" if p.get("status") == "Training" else (f"{streak_days}d streak" if streak_days > 0 else "On Pace"),
-        "bio": f"Training on Pace · {workouts_total} workouts logged",
+        "shortStatus": "Training" if p.get("status") == "Training" else (f"{streak_days}d streak" if streak_days > 0 else "On Represent"),
+        "bio": f"Training on Represent · {workouts_total} workouts logged",
         "ringColor": "coral" if streak_days > 0 else "default",
         "stats": {
             "workouts": str(workouts_total),
@@ -592,7 +596,7 @@ def _touch_daily_streak(state: dict) -> None:
         stats["streakDays"] = 1
 
 
-class PaceHandler(BaseHTTPRequestHandler):
+class RepresentHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def address_string(self) -> str:
@@ -602,13 +606,13 @@ class PaceHandler(BaseHTTPRequestHandler):
         return
 
     def _uid(self) -> str:
-        return sanitize_uid(self.headers.get("X-Pace-Uid"))
+        return sanitize_uid(self.headers.get("X-Represent-Uid") or self.headers.get("X-Pace-Uid"))
 
     def _require_uid(self) -> str | None:
         uid = self._uid()
         if not uid:
             self._send_json(
-                {"error": "Authentication required: X-Pace-Uid header missing.", "code": "AUTH_REQUIRED"},
+                {"error": "Authentication required: X-Represent-Uid header missing.", "code": "AUTH_REQUIRED"},
                 status=401,
             )
             return None
@@ -617,9 +621,9 @@ class PaceHandler(BaseHTTPRequestHandler):
     def _user_info(self) -> dict:
         return {
             "uid": self._uid(),
-            "email": (self.headers.get("X-Pace-Email") or "").strip(),
-            "displayName": (self.headers.get("X-Pace-Name") or "").strip(),
-            "photoURL": (self.headers.get("X-Pace-Photo") or "").strip(),
+            "email": (self.headers.get("X-Represent-Email") or self.headers.get("X-Pace-Email") or "").strip(),
+            "displayName": (self.headers.get("X-Represent-Name") or self.headers.get("X-Pace-Name") or "").strip(),
+            "photoURL": (self.headers.get("X-Represent-Photo") or self.headers.get("X-Pace-Photo") or "").strip(),
             "idToken": (self.headers.get("X-Firebase-Token") or "").strip(),
         }
 
@@ -1566,6 +1570,9 @@ class PaceHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Endpoint not found"}, status=404)
 
 
+PaceHandler = RepresentHandler
+
+
 class ExclusiveHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
@@ -1580,15 +1587,15 @@ class ExclusiveHTTPServer6(ThreadingHTTPServer):
 def run_server(port: int = 8080) -> None:
     ensure_db()
     servers = []
-    srv4 = ExclusiveHTTPServer(("127.0.0.1", port), PaceHandler)
+    srv4 = ExclusiveHTTPServer(("127.0.0.1", port), RepresentHandler)
     servers.append(srv4)
     try:
-        srv6 = ExclusiveHTTPServer6(("::1", port), PaceHandler)
+        srv6 = ExclusiveHTTPServer6(("::1", port), RepresentHandler)
         servers.append(srv6)
     except OSError:
         pass
 
-    print(f"Pace server running at http://localhost:{port}")
+    print(f"Represent server running at http://localhost:{port}")
     for srv in servers[1:]:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -1601,4 +1608,4 @@ def run_server(port: int = 8080) -> None:
 
 
 if __name__ == "__main__":
-    run_server(int(os.environ.get("PACE_PORT") or os.environ.get("PORT") or "8080"))
+    run_server(int(os.environ.get("REPRESENT_PORT") or os.environ.get("PACE_PORT") or os.environ.get("PORT") or "8080"))

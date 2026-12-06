@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="pace_bg">#090909</color>
-    <color name="pace_surface">#161616</color>
-    <color name="pace_coral">#FF4D2E</color>
+    <color name="represent_bg">#090909</color>
+    <color name="represent_surface">#161616</color>
+    <color name="represent_coral">#FF4D2E</color>
 </resources>

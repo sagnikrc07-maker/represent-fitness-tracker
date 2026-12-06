@@ -1,5 +1,5 @@
 """
-Seed and schema builders for Pace.
+Seed and schema builders for Represent.
 
 Strictly separates:
 1. `get_general_data()`: Shared catalog, default workout split templates,

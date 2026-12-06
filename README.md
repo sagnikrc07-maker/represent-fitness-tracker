@@ -1,6 +1,6 @@
-# Pace — Fitness, AI Nutrition & Habits App
+# Represent — Fitness, AI Nutrition & Habits App
 
-Built from the Pace dark design system (`#090909` obsidian black, `#161616` warm charcoal surfaces, `#FFFFFF` primary accents, `#FF4D2E` vermilion coral, and `#30D158` green).
+Built with the Represent dark design system (`#090909` obsidian black, `#161616` warm charcoal surfaces, `#FFFFFF` primary accents, `#FF4D2E` vermilion coral, and `#30D158` green).
 
 ## Features
 

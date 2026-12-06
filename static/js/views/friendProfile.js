@@ -1,4 +1,4 @@
-/** Screen 7: Friend Profile & Live Timeline (matching pace_maya_s_profile). */
+/** Screen 7: Friend Profile & Live Timeline. */
 
 import { showToast } from '../components/toast.js';
 import { router } from '../router.js';
@@ -287,7 +287,7 @@ export function bindFriendProfileView(container, friendId) {
   });
 
   container.querySelector('[data-action="share-profile"]')?.addEventListener('click', async () => {
-    const shareText = `${friend.name} (${friend.handle}) on Pace`;
+    const shareText = `${friend.name} (${friend.handle}) on Represent`;
     try {
       await navigator.clipboard.writeText(window.location.href);
     } catch (_) { }

@@ -1,4 +1,4 @@
-package com.pace.tracker;
+package com.represent.tracker;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            webView.loadUrl(BuildConfig.PACE_APP_URL);
+            webView.loadUrl(BuildConfig.REPRESENT_APP_URL);
         }
     }
 

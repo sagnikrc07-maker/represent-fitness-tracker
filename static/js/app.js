@@ -168,7 +168,7 @@ async function bootstrap() {
     if (shellEl) {
       shellEl.innerHTML = `
         <main class="screen-main" style="justify-content:center;text-align:center;">
-          <h1 class="t-headline-md text-white">Could not connect to Pace server</h1>
+          <h1 class="t-headline-md text-white">Could not connect to Represent server</h1>
           <p class="t-body-sm text-muted">${String(err?.message || err)}</p>
           <button type="button" onclick="location.reload()" class="btn-primary" style="align-self:center;">Retry</button>
         </main>

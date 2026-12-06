@@ -1,6 +1,6 @@
-/** Client-side hash router supporting all Pace screens and back navigation. */
+/** Client-side hash router supporting all Represent screens and back navigation. */
 
-class PaceRouter {
+class RepresentRouter {
   constructor() {
     this.history = [];
     this.listeners = new Set();
@@ -63,4 +63,4 @@ class PaceRouter {
   }
 }
 
-export const router = new PaceRouter();
+export const router = new RepresentRouter();

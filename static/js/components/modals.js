@@ -1,4 +1,4 @@
-/** Interactive bottom-sheet modals for Pace workflows. */
+/** Interactive bottom-sheet modals for Represent workflows. */
 
 import { router } from '../router.js';
 import { store } from '../store.js';
@@ -568,9 +568,9 @@ export function openAddFriendModal() {
     const friends = store.state.friends || [];
     body.innerHTML = `
       <div class="flex flex-col gap-md">
-        <span class="t-label-sm text-muted">People on Pace</span>
+        <span class="t-label-sm text-muted">People on Represent</span>
         ${discover.length === 0
-        ? `<div class="card"><span class="t-body-sm text-muted">No other public Pace users found yet. Signed-in users with Friends or Everyone privacy appear here.</span></div>`
+        ? `<div class="card"><span class="t-body-sm text-muted">No other public Represent users found yet. Signed-in users with Friends or Everyone privacy appear here.</span></div>`
         : discover
           .map(
             (p) => `
@@ -854,7 +854,7 @@ export function openProfileSettingsModal() {
 
 export function openLoginModal() {
   openModal(
-    'Sign in to Pace',
+    'Sign in to Represent',
     `
       <div class="flex flex-col gap-md">
         <button type="button" id="modal-google-btn" class="btn-primary btn-lg">
@@ -889,7 +889,7 @@ export function openLoginModal() {
           }
         } catch (err) {
           errEl.textContent = err?.code === 'auth/unauthorized-domain' && window.location.hostname === '127.0.0.1'
-            ? 'Open Pace on http://localhost:8080 for Google Sign-In.'
+            ? 'Open Represent on http://localhost:8080 for Google Sign-In.'
             : (err?.message || 'Google sign-in failed.');
           errEl.classList.remove('hidden');
         }

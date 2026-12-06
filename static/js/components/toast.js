@@ -1,4 +1,4 @@
-/** Minimalist floating toast notification for Pace. */
+/** Minimalist floating toast notification for Represent. */
 
 import { escapeHtml, icon } from '../utils.js';
 

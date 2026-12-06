@@ -1,4 +1,4 @@
-/** Screen 2: Today Home Dashboard (matching pace_today). */
+/** Screen 2: Today Home Dashboard. */
 
 import { bindBottomDock, renderBottomDock } from '../components/bottomNav.js';
 import { openProfileSettingsModal } from '../components/modals.js';
@@ -74,7 +74,7 @@ export function renderTodayView() {
             ? `<a href="#/friends" class="card flex items-center justify-between gap-sm" style="padding:12px 16px;">
                 <div class="flex flex-col">
                   <span class="t-label-md text-white">No friends connected yet</span>
-                  <span class="t-caption text-muted">Connect with training partners on Pace</span>
+                  <span class="t-caption text-muted">Connect with training partners on Represent</span>
                 </div>
                 <span class="t-label-sm text-coral shrink-0">Friends ›</span>
               </a>`

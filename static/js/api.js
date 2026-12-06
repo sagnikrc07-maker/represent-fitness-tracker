@@ -8,23 +8,34 @@ let authMeta = {
   idToken: '',
 };
 
-const GENERAL_CACHE_KEY = 'pace_general_catalog_v2';
+const GENERAL_CACHE_KEY = 'represent_general_catalog_v2';
 
 export function purgeLegacyLocalStorage() {
   try {
     localStorage.removeItem('pace_app_state_v1');
     localStorage.removeItem('pace_app_state_v2_guest');
+    localStorage.removeItem('pace_general_catalog_v2');
     sessionStorage.removeItem('pace_guest_mode');
   } catch (_) {}
 }
 
 export function getMirrorKey() {
-  return authMeta.uid ? `pace_app_state_v2_${authMeta.uid}` : '';
+  if (!authMeta.uid) return '';
+  const nextKey = `represent_app_state_v2_${authMeta.uid}`;
+  try {
+    const legacyKey = `pace_app_state_v2_${authMeta.uid}`;
+    if (!localStorage.getItem(nextKey) && localStorage.getItem(legacyKey)) {
+      localStorage.setItem(nextKey, localStorage.getItem(legacyKey));
+      localStorage.removeItem(legacyKey);
+    }
+  } catch (_) {}
+  return nextKey;
 }
 
 export function clearUserMirror(uid = authMeta.uid) {
   if (!uid) return;
   try {
+    localStorage.removeItem(`represent_app_state_v2_${uid}`);
     localStorage.removeItem(`pace_app_state_v2_${uid}`);
   } catch (_) {}
 }
@@ -32,10 +43,10 @@ export function clearUserMirror(uid = authMeta.uid) {
 async function request(method, url, body, signal) {
   const headers = { 'Content-Type': 'application/json' };
   if (authMeta.uid) {
-    headers['X-Pace-Uid'] = authMeta.uid;
-    if (authMeta.email) headers['X-Pace-Email'] = authMeta.email;
-    if (authMeta.displayName) headers['X-Pace-Name'] = authMeta.displayName;
-    if (authMeta.photoURL) headers['X-Pace-Photo'] = authMeta.photoURL;
+    headers['X-Represent-Uid'] = authMeta.uid;
+    if (authMeta.email) headers['X-Represent-Email'] = authMeta.email;
+    if (authMeta.displayName) headers['X-Represent-Name'] = authMeta.displayName;
+    if (authMeta.photoURL) headers['X-Represent-Photo'] = authMeta.photoURL;
     if (authMeta.idToken) headers['X-Firebase-Token'] = authMeta.idToken;
   }
 

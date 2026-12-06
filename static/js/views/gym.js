@@ -1,4 +1,4 @@
-/** Screen 3: Active Workout Tracker (pace_active_workout) + Gym Hub when idle. */
+/** Screen 3: Active Workout Tracker + Gym Hub when idle. */
 
 import { bindBottomDock, renderBottomDock } from '../components/bottomNav.js';
 import {

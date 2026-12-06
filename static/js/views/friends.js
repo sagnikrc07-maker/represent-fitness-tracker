@@ -1,4 +1,4 @@
-/** Screen 6: Friends Editorial Social Feed (matching pace_friends). */
+/** Screen 6: Friends Editorial Social Feed. */
 
 import { bindBottomDock, renderBottomDock } from '../components/bottomNav.js';
 import {
@@ -48,7 +48,7 @@ export function renderFriendsView() {
       <section class="flex flex-col gap-lg" aria-label="Friends activity feed">
         ${
           posts.length === 0
-            ? `<div class="card flex flex-col gap-xs"><span class="t-title-md text-white">Your feed is clean</span><span class="t-body-sm text-muted">Complete a workout, log a meal, or tap Add Friend above to connect with other Pace users.</span></div>`
+            ? `<div class="card flex flex-col gap-xs"><span class="t-title-md text-white">Your feed is clean</span><span class="t-body-sm text-muted">Complete a workout, log a meal, or tap Add Friend above to connect with other Represent users.</span></div>`
             : posts.map((post) => renderFeedCard(post)).join('')
         }
       </section>

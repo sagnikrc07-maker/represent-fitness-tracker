@@ -399,7 +399,7 @@ def analyze_nutrition(payload: dict, state: dict) -> dict:
             targets = profile.get("targets", {})
             totals = _compute_day_totals(state, date_key)
             prompt = (
-                f"You are an expert AI Nutritionist inside the Pace fitness app. "
+                f"You are an expert AI Nutritionist inside the Represent fitness app. "
                 f"Mode: {mode}. User objective: {profile.get('goalObjective', 'Fat Loss')}. "
                 f"Daily goals: {targets.get('kcal', 2158)} kcal, {targets.get('protein', 160)}g protein, "
                 f"{targets.get('carbs', 240)}g carbs, {targets.get('fats', 65)}g fats. "
@@ -492,7 +492,7 @@ def generate_coach_insights(payload: dict, state: dict) -> dict:
     if api_key:
         try:
             prompt = (
-                f"You are the Pace Nutrition Goal Coach. User objective: {objective}. "
+                f"You are the Represent Nutrition Goal Coach. User objective: {objective}. "
                 f"Today's intake: {totals['kcal']}/{goal_kcal} kcal, Protein {totals['protein']}/{goal_p}g, "
                 f"Carbs {totals['carbs']}/{goal_c}g, Fats {totals['fats']}/{goal_f}g. "
                 f"Generate 2 concise, encouraging, practical coaching insights (under 24 words each). "

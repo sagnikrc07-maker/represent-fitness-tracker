@@ -1,4 +1,4 @@
-/** Screen 1: Onboarding & Profile Setup (matching pace_profile_setup). */
+/** Screen 1: Onboarding & Profile Setup. */
 
 import { openAvatarPickerModal, openLoginModal } from '../components/modals.js';
 import { showToast } from '../components/toast.js';
@@ -31,7 +31,7 @@ export function renderOnboardingView() {
       <main class="onboarding-shell screen-animate">
         <div class="flex flex-col gap-xl">
           <header class="flex items-center justify-between">
-            <span class="t-title-md text-white">Pace</span>
+            <span class="t-title-md text-white">Represent</span>
             <div class="progress-segments" role="progressbar" aria-valuenow="1" aria-valuemin="1" aria-valuemax="3" aria-label="Onboarding step 1 of 3">
               <span class="progress-segment active"></span>
               <span class="progress-segment"></span>
@@ -118,7 +118,7 @@ export function renderOnboardingView() {
     `;
   }
 
-  // Step 2 (canonical Stitch pace_profile_setup screen)
+  // Step 2 (profile setup screen)
   return `
     <main class="onboarding-shell screen-animate">
       <div class="flex flex-col gap-xl">

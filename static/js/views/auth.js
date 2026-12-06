@@ -49,7 +49,7 @@ export function renderAuthView() {
       <div class="flex flex-col gap-xl">
         <!-- Brand Header -->
         <header class="flex items-center justify-between">
-          <span class="t-title-lg text-white">Pace</span>
+          <span class="t-title-lg text-white">Represent</span>
           <span class="t-caption text-muted">Private account sync</span>
         </header>
 
@@ -118,7 +118,7 @@ export function renderAuthView() {
                 <input id="auth-password" class="field-input" type="password" minlength="6" placeholder="Minimum 6 characters" required>
               </div>
               <button type="submit" class="btn-secondary w-full" style="padding:12px;margin-top:4px;font-weight:600;" ${authBusy ? 'disabled' : ''}>
-                ${isSignup ? 'Create Pace account' : 'Sign in with Email'}
+                ${isSignup ? 'Create Represent account' : 'Sign in with Email'}
               </button>
             </form>
           </div>

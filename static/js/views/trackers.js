@@ -1,4 +1,4 @@
-/** Screen 5: Redesigned Trackers View (Strict Pace Dark Theme + Bento Architecture). */
+/** Screen 5: Redesigned Trackers View (Dark Theme + Bento Architecture). */
 
 import { bindBottomDock, renderBottomDock } from '../components/bottomNav.js';
 import {

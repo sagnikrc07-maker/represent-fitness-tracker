@@ -1,7 +1,7 @@
 @echo off
-title Pace — Fitness, Nutrition & Habits
-set PACE_PORT=8080
-echo Starting Pace server on http://localhost:%PACE_PORT% ...
-start "" http://localhost:%PACE_PORT%
+title Represent — Fitness, Nutrition & Habits
+set REPRESENT_PORT=8080
+echo Starting Represent server on http://localhost:%REPRESENT_PORT% ...
+start "" http://localhost:%REPRESENT_PORT%
 py "%~dp0server.py"
 pause
